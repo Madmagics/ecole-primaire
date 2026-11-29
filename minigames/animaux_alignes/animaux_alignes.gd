@@ -12,8 +12,12 @@
 ## 2026-11-25 (retour Steve) : les mini-images d'animaux rendaient la grille illisible. Elles sont
 ## retirees : chaque case est un bonbon de couleur vive (KIND_COLORS) avec relief, reflet et brillance.
 ## La case choisie pulse, les cases alignees blanchissent en disparaissant.
+##
+## Plateau (2026-11-28) : pose sur le decor plateau-ce1.webp, vu de haut a 15 deg (BoardMiniGame).
+## Grille dans le repere du plateau (centree), clics et glissers ramenes au plateau. Le temps
+## restant est au bout de la barre, le combo s'affiche en grand au-dessus de la grille.
 class_name AnimauxAlignes
-extends MiniGame
+extends BoardMiniGame
 
 const GAME_ID := "animaux_alignes"
 const TITLE := "3 animaux alignés"
@@ -30,7 +34,12 @@ enum State { IDLE, SWAPPING, SWAPPING_BACK, CLEARING, FALLING }
 const COLS := 8
 const ROWS := 8
 const CELL := 62.0
-const BOARD_ORIGIN := Vector2(328, 110)
+## Mise en page dans le repere du plateau (~623 x 581) : barre de temps puis grille centree.
+const TIME_BAR_TOP := 26.0
+const TIME_BAR_HEIGHT := 14.0
+const GRID_TOP := 64.0
+const FRAME := 6.0
+const SHADOW_OFFSET := Vector2(0, 7)
 const KINDS := 6
 const START_SECONDS := 90.0
 const BONUS_SECONDS_4 := 2.0
@@ -40,14 +49,11 @@ const SWAP_SPEED := 700.0
 const FALL_SPEED := 1100.0
 const CLEAR_SECONDS := 0.22
 const SWIPE_MIN_DISTANCE := 24.0
-const TIME_BAR := Rect2(328, 88, 496, 12)
 
 const BACKGROUND_COLOR := Color(0.97, 0.95, 0.9)
 const BOARD_COLOR := Color(0.35, 0.3, 0.4)
 const INK_COLOR := Color(0.478431, 0.290196, 0.168627)
-const BAR_BACK_COLOR := Color(0, 0, 0, 0.15)
-const BAR_OK_COLOR := Color(0.3, 0.7, 0.3)
-const BAR_LOW_COLOR := Color(0.9, 0.3, 0.25)
+const COMBO_COLOR := Color(0.9, 0.3, 0.25)
 const KIND_COLORS := [Color(0.93, 0.27, 0.3), Color(0.22, 0.52, 0.95), Color(1.0, 0.8, 0.15), Color(0.26, 0.76, 0.35), Color(0.66, 0.38, 0.92), Color(1.0, 0.55, 0.15)]
 const BEVEL := 5.0 ## epaisseur du relief sombre en bas de chaque case
 
@@ -62,23 +68,12 @@ var _swap_b: int = -1
 var _combo: int = 0
 var _time_left: float = 0.0
 var _score: int = 0
-var _tile_style: StyleBoxFlat
-var _gloss_style: StyleBoxFlat
-var _select_style: StyleBoxFlat
 
 @onready var _hud: MiniGameHud = $Hud
 
 func _ready() -> void:
 	## Enfant d'un CanvasLayer : le theme choisi ne descend pas tout seul (meme cas que BackpackMenu).
 	theme = SaveManager.THEMES[SaveManager.ui_theme]
-	_tile_style = StyleBoxFlat.new()
-	_tile_style.set_corner_radius_all(12)
-	_gloss_style = StyleBoxFlat.new()
-	_gloss_style.set_corner_radius_all(9)
-	_select_style = StyleBoxFlat.new()
-	_select_style.set_corner_radius_all(14)
-	_select_style.draw_center = false
-	_select_style.set_border_width_all(4)
 	_hud.setup(GAME_ID, TITLE, RULES, grade)
 	_hud.play_pressed.connect(_start_game)
 	_hud.quit_pressed.connect(_close)
@@ -104,11 +99,16 @@ func _close() -> void:
 
 # --- Grille -------------------------------------------------------------------------------------
 
-func _cell_position(cell: int) -> Vector2:
-	return BOARD_ORIGIN + Vector2(cell % COLS, floori(float(cell) / float(COLS))) * CELL
+## Coin haut-gauche de la grille dans le repere du plateau (centree horizontalement).
+func _grid_origin() -> Vector2:
+	return Vector2((_board_size().x - COLS * CELL) * 0.5, GRID_TOP)
 
+func _cell_position(cell: int) -> Vector2:
+	return _grid_origin() + Vector2(cell % COLS, floori(float(cell) / float(COLS))) * CELL
+
+## [point] dans le repere du plateau.
 func _cell_at(point: Vector2) -> int:
-	var local := (point - BOARD_ORIGIN) / CELL
+	var local := (point - _grid_origin()) / CELL
 	if local.x < 0.0 or local.y < 0.0 or local.x >= COLS or local.y >= ROWS:
 		return -1
 	return floori(local.y) * COLS + floori(local.x)
@@ -197,7 +197,7 @@ func _gui_input(event: InputEvent) -> void:
 	if not _playing or _state != State.IDLE:
 		return
 	if event is InputEventMouseMotion and _press_cell != -1:
-		var delta := (event as InputEventMouseMotion).position - _press_position
+		var delta := _board_point((event as InputEventMouseMotion).position) - _press_position
 		if delta.length() >= SWIPE_MIN_DISTANCE:
 			var target := _press_cell
 			if absf(delta.x) > absf(delta.y):
@@ -215,10 +215,11 @@ func _gui_input(event: InputEvent) -> void:
 	if button == null or button.button_index != MOUSE_BUTTON_LEFT:
 		return
 	accept_event()
-	var cell := _cell_at(button.position)
+	var point := _board_point(button.position)
+	var cell := _cell_at(point)
 	if button.pressed:
 		_press_cell = cell
-		_press_position = button.position
+		_press_position = point
 		return
 	## Relache sans avoir glisse : selection par taps successifs.
 	if _press_cell == -1 or cell == -1:
@@ -335,17 +336,20 @@ func _apply_gravity() -> void:
 # --- Dessin -------------------------------------------------------------------------------------
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), BACKGROUND_COLOR)
+	var board := _draw_board_background(BACKGROUND_COLOR)
 	if _grid.is_empty():
 		return
-	draw_rect(TIME_BAR, BAR_BACK_COLOR)
-	var ratio := clampf(_time_left / START_SECONDS, 0.0, 1.0)
-	draw_rect(Rect2(TIME_BAR.position, Vector2(TIME_BAR.size.x * ratio, TIME_BAR.size.y)), BAR_LOW_COLOR if ratio < 0.2 else BAR_OK_COLOR)
-	var board := Rect2(BOARD_ORIGIN, Vector2(COLS, ROWS) * CELL)
-	draw_rect(board.grow(6.0), BOARD_COLOR)
+	var origin := _grid_origin()
+	var grid := Rect2(origin, Vector2(COLS, ROWS) * CELL)
+	_draw_board_time_bar(Rect2(grid.position.x, TIME_BAR_TOP, grid.size.x - 70.0, TIME_BAR_HEIGHT), _time_left / START_SECONDS, 0.2)
+	_draw_board_text(Vector2(grid.end.x - 60.0, TIME_BAR_TOP + TIME_BAR_HEIGHT + 4.0), "%d s" % ceili(_time_left), 22, INK_COLOR, HORIZONTAL_ALIGNMENT_RIGHT, 60.0)
+	var frame := grid.grow(FRAME)
+	board.draw_round_rect(self, frame, 10.0, BOARD_SHADOW_COLOR, Color.TRANSPARENT, 0.0, SHADOW_OFFSET)
+	board.draw_round_rect(self, frame, 10.0, BOARD_COLOR.darkened(0.3), Color.TRANSPARENT, 0.0, Vector2(0, 4))
+	board.draw_round_rect(self, frame, 10.0, BOARD_COLOR)
 	for cell in COLS * ROWS:
 		var tile := _grid[cell] as Tile
-		if tile == null or tile.pos.y < BOARD_ORIGIN.y - CELL * 0.5:
+		if tile == null or tile.pos.y < origin.y - CELL * 0.5:
 			continue ## pas encore entre dans la grille
 		var scale_factor := 1.0 - clampf(tile.clear_t / CLEAR_SECONDS, 0.0, 1.0) if tile.clearing else 1.0
 		var rect := Rect2(tile.pos, Vector2(CELL, CELL)).grow(-3.0)
@@ -353,24 +357,26 @@ func _draw() -> void:
 		var base: Color = KIND_COLORS[tile.kind % KIND_COLORS.size()]
 		if tile.clearing:
 			base = base.lerp(Color.WHITE, clampf(tile.clear_t / CLEAR_SECONDS, 0.0, 1.0))
-		_draw_tile(rect, base, cell == _selected)
-	var font := get_theme_default_font()
-	draw_string(font, Vector2(860, 170), "Temps : %d s" % ceili(_time_left), HORIZONTAL_ALIGNMENT_LEFT, -1, 26, INK_COLOR)
+		_draw_tile(board, rect, base, cell == _selected)
 	if _combo > 1:
-		draw_string(font, Vector2(860, 230), "Combo x%d !" % _combo, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, BAR_LOW_COLOR)
+		## En grand, au-dessus de la grille (contour blanc pour rester lisible sur les cases).
+		var font := get_theme_default_font()
+		var anchor := board.project(Vector2(grid.position.x, grid.position.y + 60.0))
+		var width := board.project(Vector2(grid.end.x, grid.position.y + 60.0)).x - anchor.x
+		var text := "Combo x%d !" % _combo
+		draw_string_outline(font, anchor, text, HORIZONTAL_ALIGNMENT_CENTER, width, 44, 10, Color.WHITE)
+		draw_string(font, anchor, text, HORIZONTAL_ALIGNMENT_CENTER, width, 44, COMBO_COLOR)
 
 ## Case "bonbon" : relief sombre en bas, corps colore, bande de reflet en haut et point de brillance.
-## La case selectionnee est entouree d'un halo blanc qui pulse.
-func _draw_tile(rect: Rect2, base: Color, selected: bool) -> void:
+## La case selectionnee est entouree d'un halo blanc qui pulse. Tout est pose sur le plateau.
+func _draw_tile(board: BoardPerspective, rect: Rect2, base: Color, selected: bool) -> void:
 	if selected:
 		var pulse := 0.6 + 0.4 * sin(Time.get_ticks_msec() * 0.012)
-		_select_style.border_color = Color(1, 1, 1, pulse)
-		draw_style_box(_select_style, rect.grow(3.0))
-	_tile_style.bg_color = base.darkened(0.35)
-	draw_style_box(_tile_style, rect)
-	_tile_style.bg_color = base
-	draw_style_box(_tile_style, Rect2(rect.position, rect.size - Vector2(0, BEVEL)))
+		board.draw_round_rect(self, rect.grow(3.0), 14.0, Color(1, 1, 1, 0), Color(1, 1, 1, pulse), 4.0)
+	board.draw_round_rect(self, rect, 12.0, base.darkened(0.35))
+	board.draw_round_rect(self, Rect2(rect.position, rect.size - Vector2(0, BEVEL)), 12.0, base)
 	var gloss := Rect2(rect.position + rect.size * Vector2(0.14, 0.09), rect.size * Vector2(0.72, 0.32))
-	_gloss_style.bg_color = Color(1, 1, 1, 0.35)
-	draw_style_box(_gloss_style, gloss)
-	draw_circle(rect.position + rect.size * Vector2(0.27, 0.24), rect.size.x * 0.07, Color(1, 1, 1, 0.85))
+	board.draw_round_rect(self, gloss, 9.0, Color(1, 1, 1, 0.35))
+	var shine_radius := rect.size.x * 0.07
+	var shine_center := rect.position + rect.size * Vector2(0.27, 0.24)
+	board.draw_round_rect(self, Rect2(shine_center - Vector2(shine_radius, shine_radius), Vector2(shine_radius, shine_radius) * 2.0), shine_radius, Color(1, 1, 1, 0.85))

@@ -1602,13 +1602,13 @@ func _draw_carte() -> void:
 	if doms.size() > 0:
 		var x := (size.x - (doms.size() * (cs.x + CARTE_GAP) - CARTE_GAP)) / 2.0
 		for d: String in doms:
-			var r := Rect2(Vector2(x, 2.0), cs)
-			_carte_fond(r)
-			_cfill(r, CarteData.DOMAINES.get(d, []), CARTE_DOMAINE)
-			var p := _cgeo(r, 2.35, 48.86)
+			var rd := Rect2(Vector2(x, 2.0), cs)
+			_carte_fond(rd)
+			_cfill(rd, CarteData.DOMAINES.get(d, []), CARTE_DOMAINE)
+			var p := _cgeo(rd, 2.35, 48.86)
 			draw_circle(p, 3.5, Color.WHITE)
-			draw_rect(r, INK, false, 2.0)
-			_label(Vector2(r.get_center().x, r.end.y + 20.0), "en " + d, 20, Color("B71C1C"))
+			draw_rect(rd, INK, false, 2.0)
+			_label(Vector2(rd.get_center().x, rd.end.y + 20.0), "en " + d, 20, Color("B71C1C"))
 			x += cs.x + CARTE_GAP
 		return
 	var r := Rect2(Vector2((size.x - cs.x) / 2.0, 2.0), cs)
@@ -1757,7 +1757,6 @@ func _draw_quartiers() -> void:
 		draw_circle(c + v, 9.0, Color("8D6E63"))
 	var lx := c.x + 270.0
 	var ys := [56.0, 104.0, 152.0, 200.0]
-	var cibles := [c + Vector2(0, -8), c + Vector2(118, -30), c + Vector2(198, -30), c + Vector2(214, 104)]
 	var noms := ["centre-ville historique", "grands ensembles,", "lotissements", "campagne et villages"]
 	var noms2 := ["", "quartiers récents", "pavillonnaires", ""]
 	var cols := [Color("E57373"), Color("FFCC80"), Color("F3E5AB"), Color("C5E1A5")]

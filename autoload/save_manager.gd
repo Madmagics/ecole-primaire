@@ -296,6 +296,7 @@ func login(login_name: String, password: String) -> bool:
 			## de current_account_needs_email_verification() plus bas.
 			_accounts[index]["email"] = String(data.get("email", _accounts[index].get("email", "")))
 			_accounts[index]["email_verifie"] = bool(data.get("email_verifie", true))
+			_adopt_server_profile(index, data)
 	elif login_result.get("type", "") == "reseau":
 		## MODIFIE le 2026-09-17 (2e directive utilisateur du meme jour : "il faut la premiere
 		## connexion online pour jouer [...] on reste sur un navigateur web donc pas de chargement =
@@ -478,6 +479,24 @@ func _login_from_server(login_name: String, password: String) -> bool:
 ## false sans qu'aucun etat local ne soit modifie des qu'une etape echoue (hors-ligne, jeton
 ## introuvable, VPS injoignable...) - jamais bloquant pour l'appelant, qui continue alors en
 ## confiance locale exactement comme avant ce chantier.
+## Profil renvoye par fn_login (2026-11-29, bug signale par Steve : controle parental regle sur
+## l'iPad absent a la reconnexion sur la tablette Samsung). login()/_resync_password_from_server()
+## (compte DEJA connu de cet appareil) ignoraient le "profil" renvoye par fn_login : seul
+## _login_from_server() (pseudo inconnu de l'appareil) l'utilisait. Un appareil qui avait deja vu
+## le compte gardait donc pour toujours son ancien profil local (limites_classes, mot de passe
+## parental...), et pouvait meme le repousser au serveur a la prochaine modif. Le serveur fait
+## desormais autorite sur le profil a chaque connexion, SAUF si cet appareil a lui-meme une
+## modification de profil pas encore confirmee ("profil_synchronise" a false) : on la garde alors,
+## elle sera poussee par _retry_profile_sync_if_needed().
+func _adopt_server_profile(index: int, login_data: Dictionary) -> void:
+	var server_profile: Variant = login_data.get("profil")
+	if not (server_profile is Dictionary) or (server_profile as Dictionary).is_empty():
+		return
+	if not _accounts[index].get("profil_synchronise", true):
+		return
+	_accounts[index]["profile"] = (server_profile as Dictionary).duplicate(true)
+	_accounts[index]["profil_synchronise"] = true
+
 func _sync_account_from_server(account_id: String) -> bool:
 	## false ici (voir le commentaire de parametre de _flush_pending_events()) : un echec de push a
 	## CE stade (juste apres un login) suit le repli deja documente de login()/
@@ -1041,6 +1060,7 @@ func _resync_password_from_server(login_name: String, password: String) -> bool:
 	_send_connection_info(jeton)
 	_accounts[index]["email"] = String(data.get("email", _accounts[index].get("email", "")))
 	_accounts[index]["email_verifie"] = bool(data.get("email_verifie", true))
+	_adopt_server_profile(index, data)
 	var account: Dictionary = _accounts[index]
 	current_account_id = String(account.get("id", ""))
 
@@ -1474,9 +1494,9 @@ func fetch_minigame_top(game_id: String) -> Dictionary:
 		return await ServerApi.top_scores(jeton, game_id))
 
 ## Appel serveur authentifie par le jeton du compte connecte, avec le meme schema que
-## report_question() : un jeton expire est renouvele une fois puis l'appel retente. [rpc] recoit le
+## report_question() : un jeton expire est renouvele une fois puis l'appel retente. [appel] recoit le
 ## jeton et renvoie le resultat de ServerApi. Renvoie le "data" du serveur, ou {} si echec.
-func _call_with_server_session(rpc: Callable) -> Dictionary:
+func _call_with_server_session(appel: Callable) -> Dictionary:
 	var index := _current_account_index()
 	if index == -1:
 		return {}
@@ -1488,7 +1508,7 @@ func _call_with_server_session(rpc: Callable) -> Dictionary:
 		if index == -1 or String(_accounts[index].get("id", "")) != account_id:
 			return {} # le compte connecte a change pendant l'attente reseau
 		var jeton := String(_accounts[index].get("sync_jeton", ""))
-		var result: Dictionary = await rpc.call(jeton)
+		var result: Dictionary = await appel.call(jeton)
 		if result.get("ok", false):
 			var data: Variant = result.get("data", {})
 			return data if data is Dictionary else {}

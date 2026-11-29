@@ -11,8 +11,13 @@
 ##   sa case d'arrivee au maximum (on voit a l'avance ce qui va se passer).
 ## - Au relacher (au moins SWIPE_MIN_DISTANCE), elles finissent de glisser (SLIDE_SECONDS), PUIS
 ##   les fusions se font et la nouvelle tuile apparait. Relacher trop tot = tout revient en place.
+##
+## Plateau (2026-11-28) : pose sur le decor plateau-ce1.webp, vu de haut a 15 deg (BoardMiniGame).
+## Grille et tuiles dans le repere du plateau ; le glisser est mesure sur le plateau
+## (_board_point) pour que les tuiles suivent bien le doigt malgre la perspective. Le meilleur
+## animal ("Ton record") est dans la colonne de droite du plateau.
 class_name Animaux2048
-extends MiniGame
+extends BoardMiniGame
 
 const GAME_ID := "animaux_2048"
 const TITLE := "2048 des animaux"
@@ -29,7 +34,13 @@ class Tile:
 	var pop: float = 0.0
 
 const SIZE := 4
-const BOARD := Rect2(326, 110, 500, 500)
+## Mise en page dans le repere du plateau (~623 x 581).
+const BOARD_MARGIN := 22.0
+const GRID_SIDE := 400.0
+const COLUMN_GAP := 20.0
+const TILE_RADIUS := 12.0
+const TILE_EDGE := Vector2(0, 4) ## epaisseur des tuiles a l'ecran
+const SHADOW_OFFSET := Vector2(0, 7)
 const CELL_GAP := 12.0
 const SWIPE_MIN_DISTANCE := 40.0
 const DRAG_DEAD_ZONE := 8.0
@@ -47,12 +58,11 @@ var _playing: bool = false
 var _score: int = 0
 var _tiles: Array[Tile] = []
 var _dragging: bool = false
-var _drag_start: Vector2 = Vector2.ZERO
+var _drag_start: Vector2 = Vector2.ZERO ## dans le repere du plateau
 var _drag_delta: Vector2 = Vector2.ZERO
 var _animating: bool = false
 var _anim_t: float = 0.0
 var _textures: Array[Texture2D] = []
-var _tile_style: StyleBoxFlat
 
 @onready var _hud: MiniGameHud = $Hud
 
@@ -60,8 +70,6 @@ func _ready() -> void:
 	## Enfant d'un CanvasLayer : le theme choisi ne descend pas tout seul (meme cas que BackpackMenu).
 	theme = SaveManager.THEMES[SaveManager.ui_theme]
 	_textures = MiniGame.get_grade_textures(grade)
-	_tile_style = StyleBoxFlat.new()
-	_tile_style.set_corner_radius_all(12)
 	_hud.setup(GAME_ID, TITLE, RULES, grade)
 	_hud.play_pressed.connect(_start_game)
 	_hud.quit_pressed.connect(_close)
@@ -85,13 +93,19 @@ func _close() -> void:
 
 # --- Grille -------------------------------------------------------------------------------------
 
+## Zone des cases (sans le cadre) dans le repere du plateau, centree verticalement.
+func _grid_rect() -> Rect2:
+	var board_size := _board_size()
+	var side := minf(GRID_SIDE, board_size.y - 2.0 * (BOARD_MARGIN + CELL_GAP))
+	return Rect2(BOARD_MARGIN + CELL_GAP, (board_size.y - side) * 0.5, side, side)
+
 func _cell_size() -> float:
-	return (BOARD.size.x - CELL_GAP * (SIZE - 1)) / SIZE
+	return (_grid_rect().size.x - CELL_GAP * (SIZE - 1)) / SIZE
 
 func _cell_position(cell: int) -> Vector2:
 	var col := cell % SIZE
 	var row := floori(float(cell) / float(SIZE))
-	return BOARD.position + Vector2(col, row) * (_cell_size() + CELL_GAP)
+	return _grid_rect().position + Vector2(col, row) * (_cell_size() + CELL_GAP)
 
 func _tile_at(cell: int) -> Tile:
 	for tile in _tiles:
@@ -153,7 +167,7 @@ func _gui_input(event: InputEvent) -> void:
 	if not _playing or _animating:
 		return
 	if event is InputEventMouseMotion and _dragging:
-		_drag_delta = (event as InputEventMouseMotion).position - _drag_start
+		_drag_delta = _board_point((event as InputEventMouseMotion).position) - _drag_start
 		accept_event()
 		return
 	var button := event as InputEventMouseButton
@@ -162,13 +176,13 @@ func _gui_input(event: InputEvent) -> void:
 	accept_event()
 	if button.pressed:
 		_dragging = true
-		_drag_start = button.position
+		_drag_start = _board_point(button.position)
 		_drag_delta = Vector2.ZERO
 		return
 	if not _dragging:
 		return
 	_dragging = false
-	_drag_delta = button.position - _drag_start
+	_drag_delta = _board_point(button.position) - _drag_start
 	if _drag_delta.length() >= SWIPE_MIN_DISTANCE and _plan(_drag_direction(_drag_delta)):
 		_start_slide()
 	_drag_delta = Vector2.ZERO
@@ -270,15 +284,16 @@ func _tile_color(level: int) -> Color:
 	return Color.from_hsv(fmod(0.08 + level * 0.09, 1.0), 0.45, 1.0)
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), BACKGROUND_COLOR)
+	var board := _draw_board_background(BACKGROUND_COLOR)
 	if not _playing and _tiles.is_empty():
 		return
-	_tile_style.bg_color = BOARD_COLOR
-	draw_style_box(_tile_style, BOARD.grow(CELL_GAP))
+	var frame := _grid_rect().grow(CELL_GAP)
+	board.draw_round_rect(self, frame, TILE_RADIUS, BOARD_SHADOW_COLOR, Color.TRANSPARENT, 0.0, SHADOW_OFFSET)
+	board.draw_round_rect(self, frame, TILE_RADIUS, BOARD_COLOR.darkened(0.3), Color.TRANSPARENT, 0.0, TILE_EDGE)
+	board.draw_round_rect(self, frame, TILE_RADIUS, BOARD_COLOR)
 	var cell_size := _cell_size()
-	_tile_style.bg_color = EMPTY_COLOR
 	for cell in SIZE * SIZE:
-		draw_style_box(_tile_style, Rect2(_cell_position(cell), Vector2(cell_size, cell_size)))
+		board.draw_round_rect(self, Rect2(_cell_position(cell), Vector2(cell_size, cell_size)), TILE_RADIUS, EMPTY_COLOR)
 	## Les tuiles absorbees d'abord, pour qu'elles passent sous celle qui grandit.
 	var best := 0
 	for pass_index in 2:
@@ -291,23 +306,30 @@ func _draw() -> void:
 		_draw_best(best)
 
 func _draw_tile(tile: Tile, cell_size: float) -> void:
+	var board := _perspective()
 	var bounce := 8.0 * sin(tile.pop * PI)
 	var rect := Rect2(tile.pos, Vector2(cell_size, cell_size)).grow(bounce)
-	_tile_style.bg_color = _tile_color(tile.level)
-	draw_style_box(_tile_style, rect)
+	var color := _tile_color(tile.level)
+	board.draw_round_rect(self, rect, TILE_RADIUS, color.darkened(0.35), Color.TRANSPARENT, 0.0, TILE_EDGE)
+	board.draw_round_rect(self, rect, TILE_RADIUS, color)
 	var texture := _texture_for(tile.level)
 	if texture:
-		draw_texture_rect(texture, MiniGame.fit_rect(texture.get_size(), Rect2(rect.position + Vector2(8, 6), rect.size - Vector2(16, 34))), false)
-	draw_string(get_theme_default_font(), Vector2(rect.position.x, rect.end.y - 8.0), str(1 << tile.level), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 22, INK_COLOR)
+		board.draw_texture(self, texture, MiniGame.fit_rect(texture.get_size(), Rect2(rect.position + Vector2(8, 6), rect.size - Vector2(16, 30))))
+	_draw_board_text(Vector2(rect.position.x, rect.end.y - 6.0), str(1 << tile.level), 20, INK_COLOR, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
 
-## Meilleur animal obtenu, a droite.
+## Meilleur animal obtenu, dans la colonne de droite du plateau.
 func _draw_best(best: int) -> void:
-	var font := get_theme_default_font()
-	draw_string(font, Vector2(880, 150), "Ton plus bel animal", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, INK_COLOR)
-	var best_rect := Rect2(890, 170, 180, 200)
-	_tile_style.bg_color = _tile_color(best)
-	draw_style_box(_tile_style, best_rect)
+	var board := _perspective()
+	var grid := _grid_rect()
+	var left := grid.end.x + CELL_GAP + COLUMN_GAP
+	var width := _board_size().x - BOARD_MARGIN - left
+	_draw_board_text(Vector2(left, grid.position.y + 20.0), "Ton record", 22, INK_COLOR, HORIZONTAL_ALIGNMENT_CENTER, width)
+	var best_rect := Rect2(left, grid.position.y + 36.0, width, width * 1.15)
+	var color := _tile_color(best)
+	board.draw_round_rect(self, best_rect, TILE_RADIUS, BOARD_SHADOW_COLOR, Color.TRANSPARENT, 0.0, SHADOW_OFFSET)
+	board.draw_round_rect(self, best_rect, TILE_RADIUS, color.darkened(0.35), Color.TRANSPARENT, 0.0, TILE_EDGE)
+	board.draw_round_rect(self, best_rect, TILE_RADIUS, color)
 	var best_texture := _texture_for(best)
 	if best_texture:
-		draw_texture_rect(best_texture, MiniGame.fit_rect(best_texture.get_size(), best_rect.grow(-12.0)), false)
-	draw_string(font, Vector2(best_rect.position.x, best_rect.end.y + 34.0), str(1 << best), HORIZONTAL_ALIGNMENT_CENTER, best_rect.size.x, 30, INK_COLOR)
+		board.draw_texture(self, best_texture, MiniGame.fit_rect(best_texture.get_size(), best_rect.grow(-10.0)))
+	_draw_board_text(Vector2(left, best_rect.end.y + 34.0), str(1 << best), 28, INK_COLOR, HORIZONTAL_ALIGNMENT_CENTER, width)

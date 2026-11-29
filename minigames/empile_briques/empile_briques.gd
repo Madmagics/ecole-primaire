@@ -2,16 +2,23 @@
 ## les briques tombent, on les deplace et les tourne pour remplir des lignes completes, qui
 ## disparaissent. Partie finie quand une nouvelle brique ne peut plus entrer en haut.
 ##
-## Controles (souris et tactile) : 4 gros boutons a l'ecran - Gauche / Droite a gauche de la
-## grille (appui long = deplacement continu), Tourner / Descendre a droite (Descendre maintenu =
-## chute rapide). Toucher la grille fait aussi tourner la brique. Une ombre montre ou la brique va
+## Controles (souris et tactile) : a gauche de l'ecran une croix de fleches - gauche / droite (appui
+## long = deplacement continu) et bas (maintenu = chute rapide) ; a droite le bouton rotation.
+## Les boutons SONT les icones (fleche-gauche/droite.webp, la fleche du bas = fleche-droite tournee
+## de 90 deg, rotation.webp), assombries quand on appuie. Toucher la grille fait aussi tourner la brique. Une ombre montre ou la brique va
 ## tomber (aide pour les 8 ans).
 ## Clavier (PC) : fleches gauche/droite = deplacer (maintenu = continu), fleche bas maintenue =
 ## chute rapide, Espace = tourner. GAME_ID garde "empile_briques" pour conserver le TOP 10.
 ##
 ## Progression : au debut seulement 4 formes simples (carre, barre, L, J) ; les 3 autres (T, S, Z)
-## arrivent apres ALL_PIECES_FROM_LINES lignes. La chute accelere a chaque ligne.
+## arrivent apres ALL_PIECES_FROM_LINES lignes. La chute accelere a chaque ligne (2026-11-28 :
+## acceleration divisee par 2, la vitesse max arrive vers 34 lignes au lieu de 17 - trop dur avant).
 ## Points : 1 / 3 / 5 / 8 pour 1 / 2 / 3 / 4 lignes d'un coup.
+##
+## Decor (2026-11-28) : plateau-tetristar.webp, plateau plat (pas de perspective). La zone creme
+## du centre (x 371-779, y 19-629 a l'ecran) EST la zone de jeu : la grille y est dessinee
+## directement (lignes fines, sans fond sombre), sous la bande du score. A gauche : brique
+## suivante + croix de fleches ; a droite : lignes + bouton rotation.
 class_name EmpileBriques
 extends MiniGame
 
@@ -21,10 +28,19 @@ const RULES := "Déplace et tourne les briques qui tombent pour remplir des lign
 
 const COLS := 10
 const ROWS := 18
-const CELL := 30.0
-const GRID_ORIGIN := Vector2(426, 86)
+const CELL := 31.0
+## Grille centree dans la zone creme (408 px de large), sous la bande du score (HUD).
+const GRID_ORIGIN := Vector2(420, 68)
+## Encadres sur les cotes du decor : brique suivante (a gauche) et lignes (a droite).
+const NEXT_PANEL := Rect2(105, 70, 160, 150)
+const LINES_PANEL := Rect2(885, 70, 160, 150)
+const NEXT_CELL := 24.0
+const ICON_LEFT := preload("res://assets/classe2.0/icones/fleche-gauche.webp")
+const ICON_RIGHT := preload("res://assets/classe2.0/icones/fleche-droite.webp")
+const ICON_ROTATE := preload("res://assets/classe2.0/icones/rotation.webp")
+const PRESSED_TINT := Color(0.75, 0.75, 0.75)
 const BASE_FALL_SECONDS := 0.8
-const FALL_SECONDS_PER_LINE := 0.04
+const FALL_SECONDS_PER_LINE := 0.02
 const MIN_FALL_SECONDS := 0.12
 const FAST_FALL_SECONDS := 0.05
 const REPEAT_DELAY := 0.25
@@ -48,8 +64,15 @@ const PIECE_COLORS := {
 	"J": Color(0.35, 0.5, 0.95), "T": Color(0.72, 0.45, 0.9), "S": Color(0.4, 0.78, 0.4), "Z": Color(0.95, 0.4, 0.4),
 }
 const BACKGROUND_COLOR := Color(0.95, 0.93, 0.88)
-const GRID_COLOR := Color(0.2, 0.18, 0.22)
-const GRID_LINE_COLOR := Color(1, 1, 1, 0.06)
+
+## Decor, dessine en premier dans _draw() (comme Pluie de biscuits).
+@export var background_texture: Texture2D
+## Fond de grille noir a 50 % pose sur le creme du decor (2026-11-28 : trop clair sans), lignes
+## claires par-dessus.
+const GRID_BACK_COLOR := Color(0, 0, 0, 0.5)
+const GRID_LINE_COLOR := Color(1, 1, 1, 0.08)
+const GRID_BORDER_COLOR := Color(0.478431, 0.290196, 0.168627, 0.8)
+const PANEL_COLOR := Color(1.0, 0.96, 0.87)
 const INK_COLOR := Color(0.478431, 0.290196, 0.168627)
 
 var _playing: bool = false
@@ -83,26 +106,36 @@ func _create_buttons() -> void:
 	_controls.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_controls)
 	move_child(_controls, 0)
-	var left := _make_button("<", Rect2(110, 420, 130, 110))
+	## Croix de fleches en bas a gauche (centree sur x = 185) : gauche / droite, bas en dessous.
+	## Taille divisee par 2 et descendue en bas de l'ecran (2026-11-28).
+	var left := _make_button(ICON_LEFT, Rect2(120, 520, 60, 55))
 	left.button_down.connect(_on_move_down.bind(-1))
 	left.button_up.connect(_on_move_up.bind(-1))
-	var right := _make_button(">", Rect2(260, 420, 130, 110))
+	var right := _make_button(ICON_RIGHT, Rect2(190, 520, 60, 55))
 	right.button_down.connect(_on_move_down.bind(1))
 	right.button_up.connect(_on_move_up.bind(1))
-	var rotate := _make_button("Tourner", Rect2(780, 300, 250, 100))
-	rotate.button_down.connect(_rotate)
-	var drop := _make_button("Descendre", Rect2(780, 420, 250, 110))
+	var drop := _make_button(ICON_RIGHT, Rect2(155, 580, 60, 55), PI * 0.5)
 	drop.button_down.connect(func() -> void: _fast_fall = true)
 	drop.button_up.connect(func() -> void: _fast_fall = false)
+	## Bouton rotation en bas, centre dans la zone de droite (x = 965), a la hauteur de la croix.
+	var rotate := _make_button(ICON_ROTATE, Rect2(922, 535, 85, 85))
+	rotate.button_down.connect(_rotate)
 	_controls.hide()
 
-func _make_button(text: String, rect: Rect2) -> Button:
-	var button := Button.new()
-	button.text = text
+## Bouton = l'icone elle-meme (TextureButton), tournee de [angle] autour de son centre, assombrie
+## pendant l'appui.
+func _make_button(texture: Texture2D, rect: Rect2, angle: float = 0.0) -> TextureButton:
+	var button := TextureButton.new()
+	button.texture_normal = texture
+	button.ignore_texture_size = true
+	button.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
 	button.position = rect.position
 	button.size = rect.size
-	button.add_theme_font_size_override("font_size", 36 if text.length() == 1 else 26)
+	button.pivot_offset = rect.size * 0.5
+	button.rotation = angle
 	button.focus_mode = Control.FOCUS_NONE
+	button.button_down.connect(func() -> void: button.self_modulate = PRESSED_TINT)
+	button.button_up.connect(func() -> void: button.self_modulate = Color.WHITE)
 	_controls.add_child(button)
 	return button
 
@@ -280,12 +313,18 @@ func _ghost_pos() -> Vector2i:
 	return pos
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), BACKGROUND_COLOR)
+	if background_texture:
+		draw_texture_rect(background_texture, Rect2(Vector2.ZERO, size), false)
+	else:
+		draw_rect(Rect2(Vector2.ZERO, size), BACKGROUND_COLOR)
+	## Grille posee sur la zone creme du decor : fond sombre semi-transparent, lignes fines, bord.
 	var grid_rect := Rect2(GRID_ORIGIN, Vector2(COLS, ROWS) * CELL)
-	draw_rect(grid_rect.grow(6.0), INK_COLOR)
-	draw_rect(grid_rect, GRID_COLOR)
+	draw_rect(grid_rect, GRID_BACK_COLOR)
 	for col in range(1, COLS):
 		draw_line(GRID_ORIGIN + Vector2(col * CELL, 0), GRID_ORIGIN + Vector2(col * CELL, ROWS * CELL), GRID_LINE_COLOR)
+	for row in range(1, ROWS):
+		draw_line(GRID_ORIGIN + Vector2(0, row * CELL), GRID_ORIGIN + Vector2(COLS * CELL, row * CELL), GRID_LINE_COLOR)
+	draw_rect(grid_rect, GRID_BORDER_COLOR, false, 2.0)
 	if _board.is_empty():
 		return
 	for row in ROWS:
@@ -303,16 +342,32 @@ func _draw() -> void:
 			var c := cell + _piece_pos
 			if c.y >= 0:
 				_draw_cell(GRID_ORIGIN + Vector2(c) * CELL, PIECE_COLORS[_piece_name], 1.0)
-	## Brique suivante + lignes.
+	## Brique suivante (a gauche) et lignes (a droite), dans des encadres creme sur le decor.
 	var font := get_theme_default_font()
-	draw_string(font, Vector2(780, 120), "Suivante", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, INK_COLOR)
+	_draw_panel(NEXT_PANEL)
+	draw_string(font, NEXT_PANEL.position + Vector2(0, 32), "Suivante", HORIZONTAL_ALIGNMENT_CENTER, NEXT_PANEL.size.x, 22, INK_COLOR)
 	if _next_name != "":
-		for cell in SHAPES[_next_name]:
-			_draw_cell(Vector2(840, 180) + Vector2(cell) * CELL, PIECE_COLORS[_next_name], 1.0)
-	draw_string(font, Vector2(110, 140), "Lignes : %d" % _lines, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, INK_COLOR)
+		var cells: Array = SHAPES[_next_name]
+		var min_cell := Vector2(cells[0])
+		var max_cell := Vector2(cells[0])
+		for cell in cells:
+			min_cell = min_cell.min(Vector2(cell))
+			max_cell = max_cell.max(Vector2(cell))
+		var shape_size := (max_cell - min_cell + Vector2.ONE) * NEXT_CELL
+		var area := Rect2(NEXT_PANEL.position + Vector2(0, 44), NEXT_PANEL.size - Vector2(0, 44))
+		var origin := area.position + (area.size - shape_size) * 0.5
+		for cell in cells:
+			_draw_cell(origin + (Vector2(cell) - min_cell) * NEXT_CELL, PIECE_COLORS[_next_name], 1.0, NEXT_CELL)
+	_draw_panel(LINES_PANEL)
+	draw_string(font, LINES_PANEL.position + Vector2(0, 32), "Lignes", HORIZONTAL_ALIGNMENT_CENTER, LINES_PANEL.size.x, 22, INK_COLOR)
+	draw_string(font, LINES_PANEL.position + Vector2(0, 112), str(_lines), HORIZONTAL_ALIGNMENT_CENTER, LINES_PANEL.size.x, 52, INK_COLOR)
 
-func _draw_cell(top_left: Vector2, color: Color, alpha: float) -> void:
-	var rect := Rect2(top_left, Vector2(CELL, CELL)).grow(-1.0)
+func _draw_panel(rect: Rect2) -> void:
+	draw_rect(rect, PANEL_COLOR)
+	draw_rect(rect, INK_COLOR, false, 3.0)
+
+func _draw_cell(top_left: Vector2, color: Color, alpha: float, cell_size: float = CELL) -> void:
+	var rect := Rect2(top_left, Vector2(cell_size, cell_size)).grow(-1.0)
 	var fill := color
 	fill.a = alpha
 	draw_rect(rect, fill)

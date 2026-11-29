@@ -10,6 +10,8 @@
 class_name MiniGame
 extends Control
 
+## Emis par chaque mini-jeu (classes filles), pas ici : d'ou l'avertissement ignore.
+@warning_ignore("unused_signal")
 signal closed
 
 var grade: GradeLevel.Grade = GradeLevel.Grade.CP

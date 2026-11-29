@@ -2,14 +2,18 @@
 ## animaux de la collection CE1 s'allument l'une apres l'autre ; il faut toucher les memes cases
 ## dans le meme ordre. A chaque manche reussie, la suite s'allonge d'un animal.
 ##
-## Progression : 4 cases au debut, 6 cases des que la suite atteint SIX_PADS_FROM_LENGTH animaux ;
-## l'allumage accelere un peu a chaque manche. Une erreur = 1 vie perdue (3 vies) et la meme suite
+## Progression : les 6 cases sont en place des le debut (2026-11-28 : plus de passage 4 -> 6 qui
+## deplacait les cartes en cours de partie) ; l'allumage accelere un peu a chaque manche. Une erreur = 1 vie perdue (3 vies) et la meme suite
 ## est rejouee. Points : la longueur de chaque suite reussie.
 ##
 ## Complementaire du Memory (memoire des positions) : ici, memoire d'un ordre. Tout est dessine
 ## dans _draw() ; clic ou tap sur une case (evenements souris, tactile emule - voir MiniGame).
+##
+## Plateau (2026-11-28) : fond = decor plateau-ce1.webp (meme plateau que le Memory), cases posees
+## sur la zone creme vue de haut avec un angle de 15 deg (voir BoardPerspective). Une case allumee
+## se souleve un peu du plateau (ombre plus grande). Rectangles des cases dans le repere plateau.
 class_name SimonAnimaux
-extends MiniGame
+extends BoardMiniGame
 
 const GAME_ID := "simon_animaux"
 const TITLE := "Simon des animaux"
@@ -18,7 +22,7 @@ const RULES := "Regarde bien les animaux qui s'allument, puis touche-les dans le
 enum Phase { IDLE, SHOWING, INPUT, PAUSE }
 
 const START_LIVES := 3
-const SIX_PADS_FROM_LENGTH := 6
+const PAD_COUNT := 6
 const BASE_ON_SECONDS := 0.6
 const ON_SECONDS_PER_STEP := 0.02
 const MIN_ON_SECONDS := 0.35
@@ -28,8 +32,15 @@ const TAP_FLASH_SECONDS := 0.2
 const SUCCESS_PAUSE := 0.8
 const FAIL_PAUSE := 1.2
 const PAD_GAP := 28.0
-const PLAY_AREA := Rect2(176, 150, 800, 470)
-const STATUS_Y := 125.0
+const PAD_RADIUS := 24.0
+## Zones dans le repere du plateau : texte d'etat en haut, cases dessous.
+const BOARD_MARGIN := 30.0
+const STATUS_Y := 40.0
+const PLAY_TOP := 70.0
+## Relief a l'ecran : ombre, epaisseur, et hauteur d'une case allumee.
+const SHADOW_OFFSET := Vector2(0, 8)
+const THICKNESS_OFFSET := Vector2(0, 5)
+const LIT_LIFT := Vector2(0, -8)
 
 const BACKGROUND_COLOR := Color(0.94, 0.95, 0.99)
 const INK_COLOR := Color(0.478431, 0.290196, 0.168627)
@@ -52,18 +63,20 @@ var _pad_textures: Array[Texture2D] = []
 var _after_pause: Callable
 var _score: int = 0
 var _lives: int = START_LIVES
-var _pad_style: StyleBoxFlat
+
 
 @onready var _hud: MiniGameHud = $Hud
 
 func _ready() -> void:
 	## Enfant d'un CanvasLayer : le theme choisi ne descend pas tout seul (meme cas que BackpackMenu).
 	theme = SaveManager.THEMES[SaveManager.ui_theme]
-	_pad_style = StyleBoxFlat.new()
-	_pad_style.set_corner_radius_all(24)
 	_hud.setup(GAME_ID, TITLE, RULES, grade)
 	_hud.play_pressed.connect(_start_game)
 	_hud.quit_pressed.connect(_close)
+
+func _play_area() -> Rect2:
+	var board_size := _board_size()
+	return Rect2(BOARD_MARGIN, PLAY_TOP, board_size.x - 2.0 * BOARD_MARGIN, board_size.y - PLAY_TOP - BOARD_MARGIN)
 
 func _start_game() -> void:
 	_score = 0
@@ -75,7 +88,7 @@ func _start_game() -> void:
 	for texture in textures:
 		if _pad_textures.size() < PAD_COLORS.size():
 			_pad_textures.append(texture)
-	_set_pad_count(4)
+	_set_pad_count(PAD_COUNT)
 	_playing = true
 	_hud.start_play(START_LIVES)
 	_next_round()
@@ -84,9 +97,10 @@ func _set_pad_count(count: int) -> void:
 	_pad_count = count
 	var cols := 2 if count == 4 else 3
 	var rows := 2
-	var pad_size := minf((PLAY_AREA.size.x - PAD_GAP * (cols - 1)) / cols, (PLAY_AREA.size.y - PAD_GAP * (rows - 1)) / rows)
+	var play_area := _play_area()
+	var pad_size := minf((play_area.size.x - PAD_GAP * (cols - 1)) / cols, (play_area.size.y - PAD_GAP * (rows - 1)) / rows)
 	var total := Vector2(cols * pad_size + (cols - 1) * PAD_GAP, rows * pad_size + (rows - 1) * PAD_GAP)
-	var origin := PLAY_AREA.position + (PLAY_AREA.size - total) * 0.5
+	var origin := play_area.position + (play_area.size - total) * 0.5
 	_pad_rects.clear()
 	for i in count:
 		var col := i % cols
@@ -94,8 +108,6 @@ func _set_pad_count(count: int) -> void:
 		_pad_rects.append(Rect2(origin + Vector2(col, row) * (pad_size + PAD_GAP), Vector2(pad_size, pad_size)))
 
 func _next_round() -> void:
-	if _pad_count == 4 and _sequence.size() + 1 >= SIX_PADS_FROM_LENGTH:
-		_set_pad_count(6)
 	_sequence.append(randi() % _pad_count)
 	_play_sequence()
 
@@ -154,8 +166,9 @@ func _gui_input(event: InputEvent) -> void:
 	var button := event as InputEventMouseButton
 	if button == null or button.button_index != MOUSE_BUTTON_LEFT or not button.pressed:
 		return
+	var board_point := _board_point(button.position)
 	for pad in _pad_count:
-		if _pad_rects[pad].has_point(button.position):
+		if _pad_rects[pad].has_point(board_point):
 			accept_event()
 			_on_pad_pressed(pad)
 			return
@@ -184,7 +197,7 @@ func _play_pad_note(pad: int) -> void:
 	MiniGameSounds.play_tone(PAD_NOTES[pad % PAD_NOTES.size()], 0.5, MiniGameSounds.Wave.TRIANGLE, -3.0)
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), BACKGROUND_COLOR)
+	var board := _draw_board_background(BACKGROUND_COLOR)
 	if _pad_rects.is_empty():
 		return
 	var status := ""
@@ -194,16 +207,21 @@ func _draw() -> void:
 		Phase.INPUT:
 			status = "À toi ! %d / %d" % [_step, _sequence.size()]
 	if not status.is_empty():
-		draw_string(get_theme_default_font(), Vector2(0, STATUS_Y), status, HORIZONTAL_ALIGNMENT_CENTER, size.x, 30, INK_COLOR)
+		var status_pos := board.project(Vector2(board.board_size.x * 0.5, STATUS_Y))
+		draw_string(get_theme_default_font(), Vector2(0, status_pos.y + 10.0), status, HORIZONTAL_ALIGNMENT_CENTER, size.x, 30, INK_COLOR)
 	for pad in _pad_count:
-		var rect := _pad_rects[pad]
 		var lit := pad == _lit_pad
+		var rect := _pad_rects[pad].grow(6.0) if lit else _pad_rects[pad]
 		var color: Color = PAD_COLORS[pad]
-		_pad_style.bg_color = color.lightened(0.45) if lit else color.darkened(0.1)
-		_pad_style.border_color = Color.WHITE if lit else color.darkened(0.35)
-		_pad_style.set_border_width_all(8 if lit else 4)
-		draw_style_box(_pad_style, rect.grow(6.0) if lit else rect)
+		var fill := color.lightened(0.45) if lit else color.darkened(0.1)
+		var border := Color.WHITE if lit else color.darkened(0.35)
+		## Case allumee : soulevee (dessus decale vers le haut, ombre plus grande et plus diffuse).
+		var lift := LIT_LIFT if lit else Vector2.ZERO
+		var shadow_offset := SHADOW_OFFSET + (Vector2(0, 6) if lit else Vector2.ZERO)
+		board.draw_round_rect(self, rect, PAD_RADIUS, BOARD_SHADOW_COLOR, Color.TRANSPARENT, 0.0, shadow_offset)
+		board.draw_round_rect(self, rect, PAD_RADIUS, color.darkened(0.45), Color.TRANSPARENT, 0.0, THICKNESS_OFFSET + lift)
+		board.draw_round_rect(self, rect, PAD_RADIUS, fill, border, 8.0 if lit else 4.0, lift)
 		if pad < _pad_textures.size():
 			var texture := _pad_textures[pad]
 			var tint := Color.WHITE if lit else Color(1, 1, 1, 0.85)
-			draw_texture_rect(texture, MiniGame.fit_rect(texture.get_size(), rect.grow(-18.0)), false, tint)
+			board.draw_texture(self, texture, MiniGame.fit_rect(texture.get_size(), rect.grow(-18.0)), tint, lift)
