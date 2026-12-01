@@ -2,6 +2,10 @@
 ## de la collection CP du joueur avance en bas de l'ecran et attrape ce qui tombe : biscuit =
 ## 1 point, etoile = 3 points, caillou = 1 vie perdue (3 vies). Ca tombe de plus en plus vite et
 ## souvent au fil des points. Rater un biscuit ne fait rien perdre (adapte au CP).
+## Partie courte facon Tetris (2026-11-29) : de 0 a 1 min, difficulte selon le score ; de 1 min
+## a 2 min, la part de cailloux, la cadence et la vitesse glissent vers leur maximum (mi-chemin a
+## 1 min 30, maximum a 2 min). Puis (2026-12-01, un joueur avait tenu jusqu'a 460 points) a
+## partir de 2 min 30 le nombre de cailloux double toutes les 30 s (x2, x4, x8...).
 ##
 ## Controle (PC et tactile, voir MiniGame) : l'animal file vers la position X du pointeur -
 ## survol de la souris, clic, tap ou glissement du doigt. Il se deplace a vitesse limitee
@@ -41,6 +45,21 @@ const STAR_CHANCE := 0.06
 const BASE_ROCK_CHANCE := 0.2
 const ROCK_CHANCE_PER_POINT := 0.01
 const MAX_ROCK_CHANCE := 0.4
+## Phase finale (2026-11-29) : entre OVERTIME_START et OVERTIME_END secondes de jeu, chaque
+## reglage glisse lineairement de sa valeur "score" vers son maximum OVERTIME_MAX_*.
+const OVERTIME_START := 60.0
+const OVERTIME_END := 120.0
+const OVERTIME_MAX_ROCK_CHANCE := 0.88
+const OVERTIME_MIN_SPAWN_INTERVAL := 0.22
+const OVERTIME_MAX_FALL_SPEED := 760.0
+## Pluie de cailloux (2026-12-01) : a partir de ROCK_DOUBLING_START secondes, chaque caillou tire
+## en fait tomber plusieurs, nombre double toutes les ROCK_DOUBLING_PERIOD secondes. Plafonne a
+## MAX_ROCK_MULTIPLIER par securite (la partie est finie bien avant).
+const ROCK_DOUBLING_START := 150.0
+const ROCK_DOUBLING_PERIOD := 30.0
+const MAX_ROCK_MULTIPLIER := 16
+## Decalage vertical max entre les cailloux d'une meme salve, pour qu'ils ne tombent pas en ligne.
+const ROCK_SALVO_SPREAD := 160.0
 const HIT_FLASH_SECONDS := 0.35
 const POPUP_SECONDS := 0.8
 const POPUP_FONT_SIZE := 30
@@ -70,6 +89,8 @@ var _popups: Array[Dictionary] = []
 var _score: int = 0
 var _lives: int = START_LIVES
 var _spawn_timer: float = 0.0
+## Temps de jeu ecoule (secondes), pour la phase finale.
+var _elapsed: float = 0.0
 var _catcher_x: float = -1.0
 var _target_x: float = 0.0
 var _hit_flash: float = 0.0
@@ -104,6 +125,7 @@ func _start_game() -> void:
 	_score = 0
 	_lives = START_LIVES
 	_spawn_timer = 0.0
+	_elapsed = 0.0
 	_hit_flash = 0.0
 	_catcher_x = size.x * 0.5
 	_target_x = _catcher_x
@@ -137,6 +159,7 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 func _update_game(delta: float) -> void:
+	_elapsed += delta
 	_catcher_x = move_toward(_catcher_x, _target_x, CATCHER_SPEED * delta)
 	_spawn_timer -= delta
 	if _spawn_timer <= 0.0:
@@ -157,18 +180,32 @@ func _update_game(delta: float) -> void:
 			_items.remove_at(i)
 
 func _spawn_item() -> void:
-	var item := FallingItem.new()
+	var kind: int = Kind.TREAT
 	var roll := randf()
 	if roll < STAR_CHANCE:
-		item.kind = Kind.STAR
+		kind = Kind.STAR
 	elif roll < STAR_CHANCE + _current_rock_chance():
-		item.kind = Kind.ROCK
-	else:
-		item.kind = Kind.TREAT
-	item.pos = Vector2(randf_range(ITEM_RADIUS * 2.0, size.x - ITEM_RADIUS * 2.0), -ITEM_RADIUS)
+		kind = Kind.ROCK
+	_add_falling_item(kind, 0.0)
+	if kind == Kind.ROCK:
+		for _i in _rock_multiplier() - 1:
+			_add_falling_item(Kind.ROCK, randf() * ROCK_SALVO_SPREAD)
+
+## Ajoute un objet en haut de l'ecran, a une position X au hasard, remonte de extra_height pixels.
+func _add_falling_item(kind: int, extra_height: float) -> void:
+	var item := FallingItem.new()
+	item.kind = kind
+	item.pos = Vector2(randf_range(ITEM_RADIUS * 2.0, size.x - ITEM_RADIUS * 2.0), -ITEM_RADIUS - extra_height)
 	item.speed = _current_fall_speed() * randf_range(0.9, 1.15)
 	item.spin = randf() * TAU
 	_items.append(item)
+
+## 1 avant ROCK_DOUBLING_START, puis 2, 4, 8... toutes les ROCK_DOUBLING_PERIOD secondes.
+func _rock_multiplier() -> int:
+	if _elapsed < ROCK_DOUBLING_START:
+		return 1
+	var doublings := 1 + floori((_elapsed - ROCK_DOUBLING_START) / ROCK_DOUBLING_PERIOD)
+	return mini(MAX_ROCK_MULTIPLIER, 1 << doublings)
 
 func _on_item_caught(item: FallingItem) -> void:
 	match item.kind:
@@ -191,15 +228,23 @@ func _add_points(points: int, at: Vector2) -> void:
 	_add_popup("+%d" % points, at, POINTS_COLOR)
 	_hud.set_score(_score)
 
-## Difficulte : monte avec le score, plafonnee pour rester jouable au CP.
+## Difficulte : monte avec le score (plafonnee) jusqu'a OVERTIME_START, puis la phase finale
+## l'emmene vers les maximums OVERTIME_* (atteints pile a OVERTIME_END, quel que soit le score).
+## 0 avant la phase finale, 1 a partir de OVERTIME_END.
+func _overtime_progress() -> float:
+	return clampf((_elapsed - OVERTIME_START) / (OVERTIME_END - OVERTIME_START), 0.0, 1.0)
+
 func _current_fall_speed() -> float:
-	return minf(MAX_FALL_SPEED, BASE_FALL_SPEED + FALL_SPEED_PER_POINT * float(_score))
+	var speed := minf(MAX_FALL_SPEED, BASE_FALL_SPEED + FALL_SPEED_PER_POINT * float(_score))
+	return lerpf(speed, OVERTIME_MAX_FALL_SPEED, _overtime_progress())
 
 func _current_spawn_interval() -> float:
-	return maxf(MIN_SPAWN_INTERVAL, BASE_SPAWN_INTERVAL - SPAWN_INTERVAL_PER_POINT * float(_score))
+	var interval := maxf(MIN_SPAWN_INTERVAL, BASE_SPAWN_INTERVAL - SPAWN_INTERVAL_PER_POINT * float(_score))
+	return lerpf(interval, OVERTIME_MIN_SPAWN_INTERVAL, _overtime_progress())
 
 func _current_rock_chance() -> float:
-	return minf(MAX_ROCK_CHANCE, BASE_ROCK_CHANCE + ROCK_CHANCE_PER_POINT * float(_score))
+	var chance := minf(MAX_ROCK_CHANCE, BASE_ROCK_CHANCE + ROCK_CHANCE_PER_POINT * float(_score))
+	return lerpf(chance, OVERTIME_MAX_ROCK_CHANCE, _overtime_progress())
 
 ## Rectangle ou l'animal est dessine (pieds un peu enfonces dans l'herbe).
 func _get_catcher_rect() -> Rect2:
