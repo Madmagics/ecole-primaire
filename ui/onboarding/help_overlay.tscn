@@ -238,7 +238,7 @@ autowrap_mode = 2
 
 [node name="RecreBody" type="Label" parent="Panel/Margin/Content/Tabs/ContenuJeu/Scroll/ScrollMargin/List"]
 layout_mode = 2
-text = "Dès qu'une collection de cartes est complète, l'icône « Cour de récré » ouvre la cour : 10 enfants y proposent chacun un mini-jeu, 2 par classe. Chaque partie coûte 10 pièces de la classe du jeu, et le bouton TOP affiche les 10 meilleurs scores."
+text = "Dès qu'une collection de cartes est complète, l'icône « Cour de récré » ouvre la cour : 10 enfants y proposent chacun un mini-jeu, 2 par classe. Chaque partie coûte 20 pièces de la classe du jeu, et le bouton TOP affiche les 10 meilleurs scores."
 autowrap_mode = 2
 
 [node name="ParentalTitle" type="Label" parent="Panel/Margin/Content/Tabs/ContenuJeu/Scroll/ScrollMargin/List"]
@@ -319,7 +319,7 @@ autowrap_mode = 2
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
 text = "- La cour de récré et ses 10 mini-jeux, 2 par classe, accessible dès qu'une collection de cartes est complète
-- Chaque partie coûte 10 pièces de la classe du jeu
+- Chaque partie coûte 20 pièces de la classe du jeu
 - Bouton TOP : le classement des 10 meilleurs joueurs de chaque jeu"
 autowrap_mode = 2
 

@@ -21,7 +21,7 @@ extends Control
 signal play_pressed
 signal quit_pressed
 
-const GAME_PRICE := 10
+const GAME_PRICE := 20
 const HEART_COLOR := Color(0.9, 0.22, 0.3)
 const HEART_EMPTY_COLOR := Color.WHITE ## opaque : en semi-transparent, les 3 formes du coeur se voyaient
 
