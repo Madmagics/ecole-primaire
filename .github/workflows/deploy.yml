@@ -26,6 +26,9 @@ jobs:
       - name: Copier les pages statiques (vérification email + captcha desktop/mobile)
         run: cp web/*.html "${{ steps.export.outputs.build_directory }}/Web/"
 
+      - name: Versionner les fichiers (cache navigateur + mises a jour partielles)
+        run: python3 tools/versionnage_web/versionner_web.py "${{ steps.export.outputs.build_directory }}/Web"
+
       - name: Publier sur GitHub Pages
         uses: peaceiris/actions-gh-pages@v4
         with:
