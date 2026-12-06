@@ -170,9 +170,8 @@ body {
 			<div id="status-notice"></div>
 		</div>
 
-		<script src="index.js"></script>
-		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":25422748,"index.wasm":39509339},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+		<script type="text/plain" id="godot-boot">
+const GODOT_CONFIG = Object.assign({"args": [], "canvasResizePolicy": 2, "emscriptenPoolSize": 8, "ensureCrossOriginIsolationHeaders": true, "executable": "index-c2b48a9d669a", "experimentalVK": false, "fileSizes": {"index-c2b48a9d669a.wasm": 39509339, "index-0400b24c97ca.pck": 25422748}, "focusCanvas": true, "gdextensionLibs": [], "godotPoolSize": 4, "mainPack": "index-0400b24c97ca.pck"}, {executable: window.__JEU_VERSION__.executable, mainPack: window.__JEU_VERSION__.mainPack, fileSizes: window.__JEU_VERSION__.fileSizes});
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
@@ -276,6 +275,102 @@ const engine = new Engine(GODOT_CONFIG);
 	}
 }());
 		</script>
+<script>
+/* Chargeur versionné (ajouté par tools/versionnage_web/versionner_web.py). */
+(function () {
+	var CETTE_VERSION = {"version": "c2b48a9d669a-0400b24c97ca", "executable": "index-c2b48a9d669a", "mainPack": "index-0400b24c97ca.pck", "fileSizes": {"index-c2b48a9d669a.wasm": 39509339, "index-0400b24c97ca.pck": 25422748}};
+	var demarre = false;
+
+	function lireVersion() {
+		return fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+			if (!r.ok) { throw new Error('version.json ' + r.status); }
+			return r.json();
+		});
+	}
+
+	function preparerServiceWorker() {
+		if (!('serviceWorker' in navigator)) { return Promise.resolve(); }
+		return navigator.serviceWorker.register('sw.js').then(function () {
+			if (navigator.serviceWorker.controller) { return; }
+			// Première visite : on laisse au service worker le temps de prendre
+			// la main (3 s max) pour que les fichiers soient gardés dès maintenant.
+			return new Promise(function (ok) {
+				navigator.serviceWorker.addEventListener('controllerchange', ok);
+				setTimeout(ok, 3000);
+			});
+		}).catch(function () {});
+	}
+
+	function nettoyerAnciennesVersions(v) {
+		if (!('caches' in window)) { return; }
+		var garder = [v.mainPack];
+		['.js', '.wasm', '.audio.worklet.js', '.audio.position.worklet.js'].forEach(function (s) {
+			garder.push(v.executable + s);
+		});
+		caches.open('jeu-fichiers-v1').then(function (cache) {
+			return cache.keys().then(function (requetes) {
+				requetes.forEach(function (req) {
+					var nom = new URL(req.url).pathname.split('/').pop();
+					if (garder.indexOf(nom) === -1) { cache.delete(req); }
+				});
+			});
+		}).catch(function () {});
+	}
+
+	function demarrer(v) {
+		if (demarre) { return; }
+		demarre = true;
+		window.__JEU_VERSION__ = v;
+		var moteur = document.createElement('script');
+		moteur.src = v.executable + '.js';
+		moteur.onload = function () {
+			var boot = document.createElement('script');
+			boot.textContent = document.getElementById('godot-boot').textContent;
+			document.body.appendChild(boot);
+			nettoyerAnciennesVersions(v);
+		};
+		moteur.onerror = function () {
+			// Fichier introuvable (déploiement en cours ?) : on retente une fois.
+			if (!/retry=1/.test(location.search)) {
+				location.replace(location.pathname + '?retry=1');
+			}
+		};
+		document.body.appendChild(moteur);
+	}
+
+	function afficherBandeauMiseAJour() {
+		if (document.getElementById('maj-bandeau')) { return; }
+		var b = document.createElement('div');
+		b.id = 'maj-bandeau';
+		b.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99998;display:flex;' +
+			'align-items:center;justify-content:center;gap:12px;padding:10px;flex-wrap:wrap;' +
+			'background:#FFF0D6;border-bottom:3px solid #7A4A2B;color:#4A2C17;' +
+			'font:bold 16px system-ui,-apple-system,Segoe UI,Roboto,sans-serif';
+		b.innerHTML = '<span>Une nouvelle version du jeu est disponible.</span>' +
+			'<button style="padding:8px 16px;border-radius:12px;border:3px solid #7A4A2B;' +
+			'background:#FFDD57;color:#4A2C17;font:inherit;cursor:pointer">Mettre à jour</button>';
+		b.querySelector('button').addEventListener('click', function () {
+			location.replace(location.pathname + '?v=' + Date.now());
+		});
+		document.body.appendChild(b);
+	}
+
+	// Onglet resté ouvert (iPad, mobile...) qui revient au premier plan :
+	// on vérifie s'il y a eu une mise à jour entre-temps.
+	document.addEventListener('visibilitychange', function () {
+		if (document.visibilityState !== 'visible' || !demarre) { return; }
+		lireVersion().then(function (v) {
+			if (v.version !== window.__JEU_VERSION__.version) { afficherBandeauMiseAJour(); }
+		}).catch(function () {});
+	});
+
+	Promise.all([
+		lireVersion().catch(function () { return CETTE_VERSION; }),
+		preparerServiceWorker(),
+	]).then(function (r) { demarrer(r[0]); });
+}());
+</script>
+
 	</body>
 </html>
 

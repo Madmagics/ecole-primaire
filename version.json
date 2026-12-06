@@ -1,0 +1,9 @@
+{
+ "version": "c2b48a9d669a-0400b24c97ca",
+ "executable": "index-c2b48a9d669a",
+ "mainPack": "index-0400b24c97ca.pck",
+ "fileSizes": {
+  "index-c2b48a9d669a.wasm": 39509339,
+  "index-0400b24c97ca.pck": 25422748
+ }
+}
