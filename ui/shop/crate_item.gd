@@ -183,19 +183,34 @@ func _setup_auto_repeat(button: Button, step: Callable) -> void:
 	repeat.one_shot = false
 	add_child(repeat)
 
+	## Correctif 2026-12-21 (quantite qui oscillait 1-2-1 toute seule quand le solde permet
+	## exactement 2 coffres) : hold_delay est demarre AVANT step. Si step amene la quantite a sa
+	## borne, refresh_availability desactive ce bouton et Godot emet button_up immediatement (pendant
+	## step.call) - ce button_up doit trouver le minuteur deja lance pour l'arreter. Dans l'ordre
+	## inverse, le minuteur repartait apres coup et rien ne l'arretait plus (un bouton desactive
+	## n'emet plus button_up au relachement) : repetition infinie, et les deux boutons +/- se
+	## renvoyaient la quantite.
 	button.button_down.connect(func() -> void:
-		step.call()
 		hold_delay.start()
+		step.call()
 	)
-	## Si le bouton est desactive pendant qu'il est maintenu (voir refresh_availability, quantite
-	## qui atteint sa borne), Godot emet button_up automatiquement (voir doc BaseButton.disabled) -
-	## la repetition s'arrete donc toute seule sans logique supplementaire ici.
 	button.button_up.connect(func() -> void:
 		hold_delay.stop()
 		repeat.stop()
 	)
-	hold_delay.timeout.connect(func() -> void: repeat.start())
-	repeat.timeout.connect(step)
+	## Filet de securite : ne repete que tant que le bouton est reellement maintenu et actif
+	## (is_pressed() = appui en cours pour un bouton non-toggle).
+	var still_held := func() -> bool: return not button.disabled and button.is_pressed()
+	hold_delay.timeout.connect(func() -> void:
+		if still_held.call():
+			repeat.start()
+	)
+	repeat.timeout.connect(func() -> void:
+		if still_held.call():
+			step.call()
+		else:
+			repeat.stop()
+	)
 
 ## Rappele a la creation, a chaque ouverture de la boutique et apres tout achat (voir
 ## ShopPanel._refresh_crate_items) : recalcule le plafond de quantite achetable selon le solde

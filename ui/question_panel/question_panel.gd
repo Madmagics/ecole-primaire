@@ -142,6 +142,12 @@ const COLOR_EMOJIS: Dictionary[String, Array] = {}
 ## Selecteur de variante emoji (U+FE0F) qui peut suivre un emoji dans le contenu (ex. "❤️") -
 ## ignore quand il suit un emoji couleur remplace (voir _colorize_bbcode/_color_emoji_of).
 const VARIATION_SELECTOR_16 := "\uFE0F"
+## Balise de soulignement du contenu (2026-12-06) : dans un enonce venant de Supabase, "{x}" (un
+## seul caractere entre accolades) s'affiche x souligne - ex. "fen{e}tre" pour la serie CE1
+## "Quel accent porte le e souligne". Le BBCode brut reste neutralise ([lb]) : seule cette balise
+## devient [u]x[/u] (voir _underline_bbcode). Aucun enonce n'utilisait "{" avant cette date.
+const UNDERLINE_MARKER_PATTERN := "\\{(.)\\}"
+static var _underline_regex: RegEx
 
 ## Taille affichee de l'icone piece dans la pastille d'en-tete, a cote du texte de resultat (voir
 ## _show_result). Plus petite que CoinHUD.ICON_SIZE (48) : ici l'icone est en ligne avec du texte
@@ -418,7 +424,7 @@ func _display_current_question() -> void:
 	question_label.text = _build_question_bbcode(question.text)
 	## Enonce recopie au-dessus de la case dans le clavier du jeu (le reste de l'ecran y est floute,
 	## voir ui/common/game_keyboard.gd, _describe()).
-	answer_input.set_meta(GameKeyboard.DESCRIPTION_META, question.text)
+	answer_input.set_meta(GameKeyboard.DESCRIPTION_META, _strip_underline_markers(question.text))
 	_populate_logic_grid(question)
 	_clear_choice_buttons()
 
@@ -616,7 +622,23 @@ func _build_question_bbcode(text: String) -> String:
 func _wrap_bbcode_run(run: String, is_emoji: bool, emoji_font_size: int) -> String:
 	if is_emoji:
 		return "[font_size=%d]%s[/font_size]" % [emoji_font_size, _colorize_bbcode(run)]
-	return run.replace("[", "[lb]")
+	return _underline_bbcode(run.replace("[", "[lb]"))
+
+static func _get_underline_regex() -> RegEx:
+	if _underline_regex == null:
+		_underline_regex = RegEx.create_from_string(UNDERLINE_MARKER_PATTERN)
+	return _underline_regex
+
+## Remplace chaque balise "{x}" par [u]x[/u] (BBCode) - l'appelant a deja echappe les "[".
+static func _underline_bbcode(text: String) -> String:
+	return _get_underline_regex().sub(text, "[u]$1[/u]", true)
+
+## Retire les balises "{x}" (garde x) pour un affichage en texte simple (Label, clavier).
+static func _strip_underline_markers(text: String) -> String:
+	return _get_underline_regex().sub(text, "$1", true)
+
+static func _has_underline_marker(text: String) -> bool:
+	return _get_underline_regex().search(text) != null
 
 ## Remplace chaque emoji couleur de [text] (voir COLOR_EMOJIS) par son glyphe plein entoure de
 ## [color=#...] (BBCode) - le reste du texte est recopie tel quel : l'appelant doit l'avoir deja
@@ -1140,13 +1162,13 @@ func _add_result_row(question_text: String, given_text: String, correction_text:
 	## inchange pour toutes les autres questions. TitleLabel definit deja default_color et
 	## normal_font_size pour RichTextLabel (voir game_theme.tres), d'ou un rendu identique.
 	var q_label: Control
-	if _has_color_emoji(question_text):
+	if _has_color_emoji(question_text) or _has_underline_marker(question_text):
 		var rich_label := RichTextLabel.new()
 		rich_label.bbcode_enabled = true
 		rich_label.fit_content = true
 		rich_label.scroll_active = false
 		rich_label.autowrap_mode = TextServer.AUTOWRAP_WORD
-		rich_label.text = _colorize_bbcode(question_text.replace("[", "[lb]"))
+		rich_label.text = _underline_bbcode(_colorize_bbcode(question_text.replace("[", "[lb]")))
 		q_label = rich_label
 	else:
 		var plain_label := Label.new()

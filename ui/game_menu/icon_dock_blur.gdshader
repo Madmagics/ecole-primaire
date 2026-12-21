@@ -9,26 +9,33 @@ shader_type canvas_item;
 // GameMenuPanel (derriere Panel et IconDock) dans game_menu_panel.tscn, plus de BlurBG local a
 // IconDock (redondant).
 //
-// Technique du flou : lire hint_screen_texture a un niveau de mipmap superieur a 0 via
-// textureLod - Godot calcule alors automatiquement une version floutee de l'ecran, sans ecrire de
-// flou manuel a base d'echantillons multiples (voir docs.godotengine.org/en/4.7/tutorials/
-// shaders/screen-reading_shaders.html, section "Screen texture" : "If you want to read from a
-// blurred version of the texture instead, you can increase the third argument to textureLod").
-// filter_nearest_mipmap est le hint requis pour que Godot genere cette chaine de mipmaps.
-uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_nearest_mipmap;
+// Technique du flou (reecrite le 2026-12-21) : moyenne ponderee de 13 lectures de l'ecran en
+// taille reelle (LOD 0) - un point central + 2 anneaux de 6 points autour. Remplace l'ancienne
+// technique (textureLod sur les mipmaps de l'ecran, filter_nearest_mipmap) : sur Safari iOS
+// (WebGL), la generation de ces mipmaps par Godot echoue par moments -> fond derriere les
+// fenetres PNJ tantot net (pas de mipmaps), tantot noir (mipmaps vides). Lire le niveau 0 ne
+// depend plus de cette generation. filter_linear : chaque lecture lisse deja 2x2 pixels.
+uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_linear;
 
-// Niveau de mipmap lu (0 = net, plus haut = plus flou). Pas une unite physique standard : expose
-// en uniform pour pouvoir ajuster "a l'oeil" dans l'inspecteur sans retoucher le shader - valeur
-// de depart choisie comme interpretation raisonnable de "floutage 20%" sur une plage utile
-// d'environ 0 a 8 (voir shader_parameter/blur_amount dans game_menu_panel.tscn).
+// Force du flou. Meme nom et meme echelle qu'avant (ancien "niveau de mipmap", 0 = net) pour ne
+// toucher a aucune scene : le rayon des anneaux vaut 2^blur_amount pixels environ, ce qui imite
+// la largeur de flou d'un niveau de mipmap equivalent (2.0 -> anneaux a 3 et 6 pixels).
 uniform float blur_amount : hint_range(0.0, 8.0) = 2.0;
 
-// Teinte plate appliquee par dessus le flou - remplace le degrade noir 80%->20% : noir a 10%
-// d'opacite ("mono 10%", retour utilisateur), uniforme sur toute la bande.
+// Teinte plate appliquee par dessus le flou (noir a 10% par defaut, "mono 10%").
 uniform vec4 tint_color : source_color = vec4(0.0, 0.0, 0.0, 0.1);
 
 void fragment() {
-	vec3 blurred = textureLod(screen_texture, SCREEN_UV, blur_amount).rgb;
-	COLOR.rgb = mix(blurred, tint_color.rgb, tint_color.a);
+	float radius = 0.75 * exp2(blur_amount);
+	vec2 step_px = SCREEN_PIXEL_SIZE * radius;
+	vec3 sum = textureLod(screen_texture, SCREEN_UV, 0.0).rgb * 0.2;
+	for (int i = 0; i < 6; i++) {
+		float a = float(i) * 1.0471976; // 60 degres
+		vec2 inner = vec2(cos(a), sin(a));
+		vec2 outer = vec2(cos(a + 0.5235988), sin(a + 0.5235988)) * 2.0; // decale de 30 degres
+		sum += textureLod(screen_texture, SCREEN_UV + inner * step_px, 0.0).rgb * 0.08;
+		sum += textureLod(screen_texture, SCREEN_UV + outer * step_px, 0.0).rgb * 0.0533333;
+	}
+	COLOR.rgb = mix(sum, tint_color.rgb, tint_color.a);
 	COLOR.a = 1.0;
 }
